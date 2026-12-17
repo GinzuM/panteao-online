@@ -26,17 +26,15 @@ Prefira servidor local ou HTTPS; abrir o `index.html` direto do disco (`file://`
 ## Estrutura
 
 - `index.html` — arquivo único com HTML, CSS, JavaScript, dados das cartas, regras, textos e artes embutidas.
-- `peerjs.min.js` — biblioteca PeerJS 1.5.5 (MIT), usada na sinalização da conexão; licença em `LICENSE-peerjs.txt`.
+- `paho-mqtt-min.js` — cliente MQTT Eclipse Paho 1.1.0 (EPL-1.0), usado no transporte das mensagens; licença em `LICENSE-paho.txt`.
 - `README.md` — este arquivo.
 
 Sem build, sem banco de dados e sem variáveis de ambiente.
 
 ## Conexão
 
-- A troca automática dos dados de conexão (sinalização WebRTC) usa o serviço público do [PeerJS](https://peerjs.com/), com o código da sala como endereço de quem criou.
-- A partida roda direto entre os aparelhos via WebRTC (`RTCDataChannel`), criptografada de ponta a ponta.
-- Servidores STUN públicos (Google e Cloudflare) descobrem o endereço de internet de cada aparelho.
-- Retransmissores TURN públicos (PeerJS e Open Relay / Metered) entram como caminho reserva quando a rede bloqueia a conexão direta (NAT simétrico/CGNAT). Para produção séria, troque por um TURN próprio.
+- As mensagens da partida passam por um retransmissor público MQTT sobre WebSocket seguro (wss), com o código da sala como endereço dos tópicos. Isso atravessa NAT, CGNAT e firewall de rede móvel, onde a conexão direta entre celulares (WebRTC) costumava falhar.
+- Brokers públicos tentados em ordem: EMQX, HiveMQ, Eclipse e Mosquitto. Se um estiver fora do ar, o jogo tenta o próximo automaticamente.
 - Fontes Cinzel/Alegreya Sans vêm do Google Fonts; sem internet, o jogo cai para fontes reserva.
 
 Quem cria a sala é a autoridade da partida: valida as jogadas e envia a cada jogador só a sua visão — a mão do oponente nunca é enviada, só a quantidade de cartas.
@@ -48,5 +46,5 @@ Site estático: importe o repositório na Vercel com framework preset "Other", s
 ## Limitações conhecidas
 
 - Qualquer pessoa com o código da sala pode entrar nela; compartilhe o código só com quem vai jogar.
-- Algumas operadoras bloqueiam conexão direta nos dados móveis; o TURN cobre a maioria dos casos, mas se não fechar, tentem com um dos dois no Wi-Fi.
+- A partida depende de um broker MQTT público gratuito; se todos caírem ao mesmo tempo, a sala não conecta até um deles voltar.
 - Manter a página aberta durante a partida; trocar de app por muito tempo pode suspender a página no celular e derrubar a conexão.

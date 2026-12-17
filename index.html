@@ -896,7 +896,7 @@ button.card{cursor:pointer}
     </div>
   </div>
 </div>
-<script src="peerjs.min.js"></script>
+<script src="paho-mqtt-min.js"></script>
 <script>
 "use strict";
 /* ================= DADOS (mesmas 49 cartas do Panteão) ================= */
@@ -1872,7 +1872,7 @@ var Net = {
   reconnecting:false, helloDone:false, myName:"", foeName:"",
   names:["",""], connected:false, started:false,
   hostState:null, rematchReady:[false,false], starter:0, matchNo:0,
-  lastSeen:0, pingTimer:null, connectTimer:null,
+  lastSeen:0, pingTimer:null, connectTimer:null, helloTimer:null,
   leaving:false, hostLeft:false, hostGone:false,
   iceTypes:[]
 };
@@ -2410,98 +2410,26 @@ function renderComboExample(){
     '<div class="plus">=</div>' +
     '<div class="result">Poseidon com <span class="buff">12 de ATQ e 16 de Vida</span> enquanto o campo for o Oceano. Se o seu amigo trocar para o Monte Etna, o buff some — e quem é do Fogo fica forte.</div>';
 }
-/* ================= CONEXÃO COM CÓDIGO DA SALA =================
-   Quem cria a sala recebe um código hexadecimal de 6 dígitos e o
-   amigo só digita esse código para entrar — sem código de resposta.
-   A troca automática dos dados de conexão (sinalização WebRTC) é
-   feita pelo serviço público do PeerJS, usando o código da sala
-   como endereço do anfitrião. A partida em si continua direta
-   entre os celulares (WebRTC), com STUN e retransmissor TURN como
-   caminhos reserva quando a rede bloqueia a conexão direta. */
+/* ================= SALA COM CÓDIGO DE 6 DÍGITOS =================
+   Um jogador cria a sala e recebe um código hexadecimal de 6
+   dígitos; o amigo digita esse código (ou abre o link ?sala=CODIGO)
+   e entra direto, sem código de resposta.
+   As mensagens da partida passam por um retransmissor público
+   MQTT sobre WebSocket seguro (wss), usando o código da sala como
+   endereço dos tópicos. Isso atravessa NAT, CGNAT e firewall de
+   rede móvel, onde a conexão direta entre celulares costuma
+   falhar. Quem cria a sala continua sendo a autoridade da
+   partida: valida as jogadas e manda para o convidado só a visão
+   dele (a mão do anfitrião nunca sai do aparelho dele). */
 var ROOM_CODE_RE = /^[0-9A-F]{6}$/;
-var PEER_PREFIX = "panteao-online-";
-
-/* SHA-1 + HMAC em JS puro (só para assinar a credencial temporária
-   do TURN abaixo, sem depender de crypto.subtle no webview). */
-function sha1Bytes(ascii){
-  function rotl(x,n){ return (x<<n)|(x>>>(32-n)); }
-  var bytes = [], i;
-  for(i=0;i<ascii.length;i++) bytes.push(ascii.charCodeAt(i)&0xff);
-  var bitLen = bytes.length*8;
-  bytes.push(0x80);
-  while(bytes.length%64!==56) bytes.push(0);
-  for(i=7;i>=0;i--) bytes.push(Math.floor(bitLen/Math.pow(2,i*8))&0xff);
-  var h=[0x67452301,0xefcdab89,0x98badcfe,0x10325476,0xc3d2e1f0];
-  var w=new Array(80);
-  for(var b=0;b<bytes.length;b+=64){
-    for(i=0;i<16;i++)
-      w[i]=(bytes[b+i*4]<<24)|(bytes[b+i*4+1]<<16)|(bytes[b+i*4+2]<<8)|bytes[b+i*4+3];
-    for(i=16;i<80;i++) w[i]=rotl(w[i-3]^w[i-8]^w[i-14]^w[i-16],1);
-    var a=h[0],bb=h[1],c=h[2],d=h[3],e=h[4];
-    for(i=0;i<80;i++){
-      var f,k;
-      if(i<20){ f=(bb&c)|(~bb&d); k=0x5a827999; }
-      else if(i<40){ f=bb^c^d; k=0x6ed9eba1; }
-      else if(i<60){ f=(bb&c)|(bb&d)|(c&d); k=0x8f1bbcdc; }
-      else { f=bb^c^d; k=0xca62c1d6; }
-      var tmp=(rotl(a,5)+f+e+k+w[i])|0;
-      e=d; d=c; c=rotl(bb,30); bb=a; a=tmp;
-    }
-    h[0]=(h[0]+a)|0; h[1]=(h[1]+bb)|0; h[2]=(h[2]+c)|0;
-    h[3]=(h[3]+d)|0; h[4]=(h[4]+e)|0;
-  }
-  var out=[];
-  for(i=0;i<5;i++){ out.push((h[i]>>>24)&0xff,(h[i]>>>16)&0xff,(h[i]>>>8)&0xff,h[i]&0xff); }
-  return out;
-}
-function hmacSha1Base64(key,msg){
-  var k=[],i;
-  for(i=0;i<key.length;i++) k.push(key.charCodeAt(i)&0xff);
-  if(k.length>64) k=sha1Bytes(key);
-  while(k.length<64) k.push(0);
-  var inner="",outer="";
-  for(i=0;i<64;i++){
-    inner+=String.fromCharCode(k[i]^0x36);
-    outer+=String.fromCharCode(k[i]^0x5c);
-  }
-  var innerHash=sha1Bytes(inner+msg), outerMsg=outer;
-  for(i=0;i<innerHash.length;i++) outerMsg+=String.fromCharCode(innerHash[i]);
-  var digest=sha1Bytes(outerMsg), bin="";
-  for(i=0;i<digest.length;i++) bin+=String.fromCharCode(digest[i]);
-  return btoa(bin);
-}
-/* Servidores de caminho (ICE), montados na hora de cada tentativa:
-   - STUN público: descobre o endereço público de cada celular.
-   - TURN do Open Relay Project (gratuito, sem cadastro): o endpoint
-     staticauth usa credencial temporária assinada com o segredo
-     público documentado pelo projeto (esquema padrão do coturn:
-     usuário = validade, senha = HMAC-SHA1 do segredo). Portas 80 e
-     443, UDP e TCP/TLS, para atravessar rede móvel e firewall.
-   - TURN legado do mesmo projeto, como caminho reserva extra.
-   Se um deles estiver fora do ar, os outros caminhos continuam
-   valendo — o código sai com o que foi encontrado. */
-function buildIceServers(){
-  var expiry = Math.floor(Date.now()/1000) + 24*60*60;
-  var turnUser = expiry + ":panteao";
-  return [
-    {urls:["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
-    {urls:["turn:eu-0.turn.peerjs.com:3478",
-           "turn:us-0.turn.peerjs.com:3478",
-           "turn:eu-0.turn.peerjs.com:3478?transport=tcp",
-           "turn:us-0.turn.peerjs.com:3478?transport=tcp"],
-     username:"peerjs", credential:"peerjsp"},
-    {urls:"stun:stun.cloudflare.com:3478"},
-    {urls:["turn:staticauth.openrelay.metered.ca:80",
-           "turn:staticauth.openrelay.metered.ca:443",
-           "turn:staticauth.openrelay.metered.ca:443?transport=tcp",
-           "turns:staticauth.openrelay.metered.ca:443?transport=tcp"],
-     username:turnUser,
-     credential:hmacSha1Base64("openrelayprojectsecret", turnUser)},
-    {urls:["turn:openrelay.metered.ca:80",
-           "turn:openrelay.metered.ca:443?transport=tcp",
-           "turns:openrelay.metered.ca:443?transport=tcp"],
-     username:"openrelayproject", credential:"openrelayproject"}
-  ];
+var MQTT_BROKERS = [
+  {host:"broker.emqx.io", port:8084, path:"/mqtt"},
+  {host:"broker.hivemq.com", port:8884, path:"/mqtt"},
+  {host:"mqtt.eclipseprojects.io", port:443, path:"/mqtt"},
+  {host:"test.mosquitto.org", port:8081, path:"/mqtt"}
+];
+function mqttTopic(code, dir){
+  return "panteao-online/v1/" + code.toLowerCase() + "/" + dir;
 }
 var awaitingAck = false;
 
@@ -2515,11 +2443,8 @@ function setStatus(id, text, cls){
   el.textContent = text || "";
   el.className = "status-line" + (cls ? " " + cls : "");
 }
-function rtcReady(){
-  return typeof RTCPeerConnection !== "undefined";
-}
 function peerReady(){
-  return typeof Peer !== "undefined" && rtcReady();
+  return typeof Paho !== "undefined" && !!Paho.MQTT;
 }
 function makeRoomCode(){
   var bytes = new Uint8Array(3), out = "";
@@ -2531,16 +2456,9 @@ function makeRoomCode(){
 function normalizeRoomCode(raw){
   return String(raw || "").toUpperCase().replace(/[^0-9A-F]/g, "").slice(0, 6);
 }
-function roomPeerId(code){
-  return PEER_PREFIX + code.toLowerCase();
-}
 function roomLink(code){
   var base = location.href.split("#")[0].split("?")[0];
   return base + "?sala=" + code;
-}
-function newPeer(id){
-  var opts = {config:{iceServers:buildIceServers()}, debug:0};
-  return id ? new Peer(id, opts) : new Peer(opts);
 }
 function peerErrorText(err, code){
   var type = err && err.type;
@@ -2574,7 +2492,8 @@ function setLobbyBusy(){
 function clearNetTimers(){
   if(Net.pingTimer) clearInterval(Net.pingTimer);
   if(Net.connectTimer) clearTimeout(Net.connectTimer);
-  Net.pingTimer = Net.connectTimer = null;
+  if(Net.helloTimer) clearInterval(Net.helloTimer);
+  Net.pingTimer = Net.connectTimer = Net.helloTimer = null;
 }
 function closeConnectionOnly(){
   clearNetTimers();
@@ -2696,67 +2615,101 @@ function markDisconnected(){
   }
   if(G) render();
 }
-function attachChannel(conn){
-  Net.channel = conn;
-  conn.on("open", function(){
-    if(Net.channel !== conn) return;
-    Net.lastSeen = Date.now();
-    startHeartbeat();
-    if(Net.role === "guest")
-      sendRaw({type:"hello", version:1, name:Net.myName, room:Net.roomCode});
-    else
-      setStatus("#create-status", "Seu amigo entrou na sala! Começando o duelo…", "ok");
-  });
-  conn.on("data", function(data){
-    if(Net.channel !== conn) return;
-    var msg = null;
-    try{ msg = typeof data === "string" ? JSON.parse(data) : data; }catch(e){ return; }
-    notePeerAlive();
-    if(!msg || typeof msg.type !== "string") return;
-    if(Net.role === "host") hostReceive(msg);
-    else guestReceive(msg);
-  });
-  conn.on("close", function(){
-    if(Net.channel !== conn) return;
-    Net.channel = null;
-    if(Net.leaving) return;
-    if(Net.started && !Net.reconnecting){
-      closeConnectionOnly();
-      markDisconnected();
-    } else if(Net.role === "host" && !Net.started && Net.peer){
-      /* O convidado caiu antes do duelo começar: a sala continua
-         aberta com o mesmo código para ele tentar de novo. */
-      if(Net.connectTimer){ clearTimeout(Net.connectTimer); Net.connectTimer = null; }
-      Net.helloDone = false;
-      Net.stage = "waiting";
-      setStatus("#create-status",
-        "A conexão com o seu amigo não fechou. A sala continua aberta com o código " + Net.roomCode + " — pede pra ele tentar entrar de novo.", "error");
-      setLobbyBusy();
-    } else if(Net.stage === "connecting"){
-      handleHandshakeFailure(handshakeFailureText());
+function connectRoomMqtt(code, brokerIndex, onReady){
+  var broker = MQTT_BROKERS[brokerIndex];
+  if(!broker){
+    handleHandshakeFailure("O serviço que conecta os celulares não respondeu agora. Confira sua internet e tente de novo em alguns segundos.");
+    return;
+  }
+  var role = Net.role;
+  var clientId = "panteao-" + role + "-" + makeRoomCode().toLowerCase() + makeRoomCode().toLowerCase();
+  var client = null;
+  try{ client = new Paho.MQTT.Client(broker.host, broker.port, broker.path, clientId); }
+  catch(e){ connectRoomMqtt(code, brokerIndex + 1, onReady); return; }
+  var wrapper = {client:client, destroy:function(){ try{ client.disconnect(); }catch(e){} }};
+  Net.peer = wrapper;
+  var readyFired = false;
+  client.onConnectionLost = function(){
+    if(Net.peer !== wrapper || Net.leaving) return;
+    if(Net.channel) Net.channel.open = false;
+    if(Net.started && Net.connected){
+      Net.connected = false;
+      actionBusy = false; awaitingAck = false;
+      updateConnectionUI();
+      if(G) render();
     }
-  });
-  conn.on("error", function(){});
+    /* O Paho tenta reconectar sozinho (reconnect:true); ao voltar,
+       o onSuccess assina o tópico de novo e a partida continua. */
+  };
+  client.onMessageArrived = function(message){
+    if(Net.peer !== wrapper) return;
+    var msg = null;
+    try{ msg = JSON.parse(message.payloadString); }catch(e){ return; }
+    if(!msg || typeof msg.type !== "string") return;
+    notePeerAlive();
+    if(role === "host"){
+      if(msg.type === "hello" && Net.helloDone && Net.connected){
+        broadcastState(true);
+        return;
+      }
+      if(msg.type === "hello")
+        setStatus("#create-status", "Seu amigo entrou na sala! Começando o duelo…", "ok");
+      hostReceive(msg);
+    } else {
+      guestReceive(msg);
+    }
+  };
+  try{
+    client.connect({
+      useSSL:true, timeout:10, keepAliveInterval:30,
+      cleanSession:true, reconnect:true,
+      onSuccess:function(){
+        if(Net.peer !== wrapper) return;
+        var inbound = mqttTopic(code, role === "host" ? "to-host" : "to-guest");
+        var outbound = mqttTopic(code, role === "host" ? "to-guest" : "to-host");
+        try{ client.subscribe(inbound, {qos:1}); }catch(e){}
+        Net.channel = {
+          open:true,
+          send:function(str){
+            var m = new Paho.MQTT.Message(str);
+            m.destinationName = outbound;
+            m.qos = 1;
+            client.send(m);
+          },
+          close:function(){ this.open = false; }
+        };
+        Net.lastSeen = Date.now();
+        startHeartbeat();
+        if(!readyFired){ readyFired = true; onReady(); }
+        else if(role === "guest" && !Net.connected) sendHello();
+        else if(role === "host" && Net.connected) broadcastState(false);
+      },
+      onFailure:function(){
+        if(Net.peer !== wrapper) return;
+        connectRoomMqtt(code, brokerIndex + 1, onReady);
+      }
+    });
+  }catch(e){
+    connectRoomMqtt(code, brokerIndex + 1, onReady);
+  }
 }
-function armConnectTimer(peer, conn){
-  if(Net.connectTimer) clearTimeout(Net.connectTimer);
-  Net.connectTimer = setTimeout(function(){
-    if(Net.peer !== peer || Net.connected || Net.helloDone) return;
-    if(Net.role === "host" && conn){
-      if(Net.channel === conn) Net.channel = null;
-      Net.helloDone = false;
-      Net.stage = "waiting";
-      try{ conn.close(); }catch(e){}
-      setStatus("#create-status",
-        "A conexão com o seu amigo não fechou. A sala continua aberta com o código " + Net.roomCode + " — pede pra ele tentar entrar de novo.", "error");
-      setLobbyBusy();
+function sendHello(){
+  sendRaw({type:"hello", version:1, name:Net.myName, room:Net.roomCode});
+}
+function startHelloRepeat(){
+  if(Net.helloTimer) clearInterval(Net.helloTimer);
+  Net.helloTimer = setInterval(function(){
+    if(Net.connected){
+      clearInterval(Net.helloTimer);
+      Net.helloTimer = null;
       return;
     }
-    handleHandshakeFailure("A sala " + Net.roomCode + " não respondeu. Confira se o seu amigo está com a página da sala aberta e tente entrar de novo.");
-  }, 45000);
+    sendHello();
+  }, 3000);
 }
 function finishHandshakeUI(){
   if(Net.connectTimer){ clearTimeout(Net.connectTimer); Net.connectTimer = null; }
+  if(Net.helloTimer){ clearInterval(Net.helloTimer); Net.helloTimer = null; }
   Net.reconnecting = false;
   Net.stage = "connected";
   hideHandshakeBoxes();
@@ -2788,46 +2741,13 @@ function createHostPeer(code, attempt){
   Net.roomCode = code;
   $("#room-code").textContent = code;
   $("#waiting-box").hidden = false;
-  var peer = null;
-  try{ peer = newPeer(roomPeerId(code)); }
-  catch(e){
-    handleHandshakeFailure("Não foi possível criar a sala neste navegador. Recarregue a página e tente de novo.");
-    return;
-  }
-  Net.peer = peer;
-  peer.on("open", function(){
-    if(Net.peer !== peer) return;
+  connectRoomMqtt(code, 0, function(){
     Net.busy = false;
     Net.stage = "waiting";
     setStatus("#create-status",
       "Sala criada! Mande o código " + code + " (ou o link da sala) para o seu amigo. " +
       "Assim que ele digitar o código e entrar, o duelo começa sozinho aqui. Mantenha esta página aberta.", "ok");
     setLobbyBusy();
-  });
-  peer.on("connection", function(conn){
-    if(Net.peer !== peer || Net.channel || Net.connected || Net.helloDone){
-      try{ conn.close(); }catch(e){}
-      return;
-    }
-    Net.stage = "connecting";
-    attachChannel(conn);
-    armConnectTimer(peer, conn);
-    setStatus("#create-status", "Seu amigo entrou na sala! Conectando os celulares…");
-    setLobbyBusy();
-  });
-  peer.on("disconnected", function(){
-    if(Net.peer === peer && !peer.destroyed){
-      try{ peer.reconnect(); }catch(e){}
-    }
-  });
-  peer.on("error", function(err){
-    if(Net.peer !== peer || Net.connected) return;
-    if(err && err.type === "unavailable-id" && !Net.started && attempt < 8){
-      try{ peer.destroy(); }catch(e){}
-      createHostPeer(makeRoomCode(), attempt + 1);
-      return;
-    }
-    handleHandshakeFailure(peerErrorText(err, code));
   });
 }
 function startMatch(starter){
@@ -2936,27 +2856,14 @@ function joinRoom(){
   $("#answer-box").hidden = false;
   setLobbyBusy();
   setStatus("#join-status", "Entrando na sala " + code + "…");
-  var peer = null;
-  try{ peer = newPeer(); }
-  catch(e){
-    handleHandshakeFailure("Não foi possível entrar na sala neste navegador. Recarregue a página e tente de novo.");
-    return;
-  }
-  Net.peer = peer;
-  peer.on("open", function(){
-    if(Net.peer !== peer) return;
-    var conn = peer.connect(roomPeerId(code), {reliable:true, serialization:"json"});
-    attachChannel(conn);
-    armConnectTimer(peer, conn);
-  });
-  peer.on("disconnected", function(){
-    if(Net.peer === peer && !peer.destroyed && !Net.connected){
-      try{ peer.reconnect(); }catch(e){}
-    }
-  });
-  peer.on("error", function(err){
-    if(Net.peer !== peer || Net.connected) return;
-    handleHandshakeFailure(peerErrorText(err, code));
+  if(Net.connectTimer) clearTimeout(Net.connectTimer);
+  Net.connectTimer = setTimeout(function(){
+    if(Net.connected) return;
+    handleHandshakeFailure("A sala " + code + " não respondeu. Confira o código e peça para o seu amigo manter a página da sala aberta, depois tente entrar de novo.");
+  }, 30000);
+  connectRoomMqtt(code, 0, function(){
+    sendHello();
+    startHelloRepeat();
   });
 }
 
