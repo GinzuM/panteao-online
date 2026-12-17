@@ -2485,6 +2485,11 @@ function buildIceServers(){
   var turnUser = expiry + ":panteao";
   return [
     {urls:["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"]},
+    {urls:["turn:eu-0.turn.peerjs.com:3478",
+           "turn:us-0.turn.peerjs.com:3478",
+           "turn:eu-0.turn.peerjs.com:3478?transport=tcp",
+           "turn:us-0.turn.peerjs.com:3478?transport=tcp"],
+     username:"peerjs", credential:"peerjsp"},
     {urls:"stun:stun.cloudflare.com:3478"},
     {urls:["turn:staticauth.openrelay.metered.ca:80",
            "turn:staticauth.openrelay.metered.ca:443",
@@ -2738,7 +2743,13 @@ function armConnectTimer(peer, conn){
   Net.connectTimer = setTimeout(function(){
     if(Net.peer !== peer || Net.connected || Net.helloDone) return;
     if(Net.role === "host" && conn){
+      if(Net.channel === conn) Net.channel = null;
+      Net.helloDone = false;
+      Net.stage = "waiting";
       try{ conn.close(); }catch(e){}
+      setStatus("#create-status",
+        "A conexão com o seu amigo não fechou. A sala continua aberta com o código " + Net.roomCode + " — pede pra ele tentar entrar de novo.", "error");
+      setLobbyBusy();
       return;
     }
     handleHandshakeFailure("A sala " + Net.roomCode + " não respondeu. Confira se o seu amigo está com a página da sala aberta e tente entrar de novo.");
@@ -2934,7 +2945,7 @@ function joinRoom(){
   Net.peer = peer;
   peer.on("open", function(){
     if(Net.peer !== peer) return;
-    var conn = peer.connect(roomPeerId(code), {reliable:true});
+    var conn = peer.connect(roomPeerId(code), {reliable:true, serialization:"json"});
     attachChannel(conn);
     armConnectTimer(peer, conn);
   });

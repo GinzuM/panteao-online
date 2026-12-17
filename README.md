@@ -36,7 +36,7 @@ Sem build, sem banco de dados e sem variáveis de ambiente.
 - A troca automática dos dados de conexão (sinalização WebRTC) usa o serviço público do [PeerJS](https://peerjs.com/), com o código da sala como endereço de quem criou.
 - A partida roda direto entre os aparelhos via WebRTC (`RTCDataChannel`), criptografada de ponta a ponta.
 - Servidores STUN públicos (Google e Cloudflare) descobrem o endereço de internet de cada aparelho.
-- Retransmissor TURN público (Open Relay / Metered) entra como caminho reserva quando a rede bloqueia a conexão direta (NAT simétrico/CGNAT). Para produção séria, troque por um TURN próprio.
+- Retransmissores TURN públicos (PeerJS e Open Relay / Metered) entram como caminho reserva quando a rede bloqueia a conexão direta (NAT simétrico/CGNAT). Para produção séria, troque por um TURN próprio.
 - Fontes Cinzel/Alegreya Sans vêm do Google Fonts; sem internet, o jogo cai para fontes reserva.
 
 Quem cria a sala é a autoridade da partida: valida as jogadas e envia a cada jogador só a sua visão — a mão do oponente nunca é enviada, só a quantidade de cartas.
