@@ -2444,7 +2444,7 @@ function setStatus(id, text, cls){
   el.className = "status-line" + (cls ? " " + cls : "");
 }
 function peerReady(){
-  return typeof Paho !== "undefined" && !!Paho.MQTT;
+  return typeof Paho !== "undefined" && !!Paho.Client;
 }
 function makeRoomCode(){
   var bytes = new Uint8Array(3), out = "";
@@ -2624,7 +2624,7 @@ function connectRoomMqtt(code, brokerIndex, onReady){
   var role = Net.role;
   var clientId = "panteao-" + role + "-" + makeRoomCode().toLowerCase() + makeRoomCode().toLowerCase();
   var client = null;
-  try{ client = new Paho.MQTT.Client(broker.host, broker.port, broker.path, clientId); }
+  try{ client = new Paho.Client(broker.host, broker.port, broker.path, clientId); }
   catch(e){ connectRoomMqtt(code, brokerIndex + 1, onReady); return; }
   var wrapper = {client:client, destroy:function(){ try{ client.disconnect(); }catch(e){} }};
   Net.peer = wrapper;
@@ -2671,7 +2671,7 @@ function connectRoomMqtt(code, brokerIndex, onReady){
         Net.channel = {
           open:true,
           send:function(str){
-            var m = new Paho.MQTT.Message(str);
+            var m = new Paho.Message(str);
             m.destinationName = outbound;
             m.qos = 1;
             client.send(m);
