@@ -2423,10 +2423,12 @@ function renderComboExample(){
    dele (a mão do anfitrião nunca sai do aparelho dele). */
 var ROOM_CODE_RE = /^[0-9A-F]{6}$/;
 var MQTT_BROKERS = [
+  {host:"mqtt.iotbhai.io", port:443, path:"/mqtt"},
+  {host:"mqtt.iotbhai.io", port:443, path:"/"},
   {host:"broker.emqx.io", port:8084, path:"/mqtt"},
   {host:"broker.hivemq.com", port:8884, path:"/mqtt"},
-  {host:"mqtt.eclipseprojects.io", port:443, path:"/mqtt"},
-  {host:"test.mosquitto.org", port:8081, path:"/mqtt"}
+  {host:"broker.connectmq.com", port:8084, path:"/mqtt"},
+  {host:"test.mosquitto.org", port:8081, path:"/"}
 ];
 function mqttTopic(code, dir){
   return "panteao-online/v1/" + code.toLowerCase() + "/" + dir;
