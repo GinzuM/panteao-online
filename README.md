@@ -34,7 +34,7 @@ Sem build, sem banco de dados e sem variáveis de ambiente.
 ## Conexão
 
 - As mensagens da partida passam por um retransmissor público MQTT sobre WebSocket seguro (wss), com o código da sala como endereço dos tópicos. Isso atravessa NAT, CGNAT e firewall de rede móvel, onde a conexão direta entre celulares (WebRTC) costumava falhar.
-- Brokers públicos tentados em ordem: EMQX, HiveMQ, Eclipse e Mosquitto. Se um estiver fora do ar, o jogo tenta o próximo automaticamente.
+- Brokers públicos tentados em ordem: IoT Bhai (porta 443), EMQX, HiveMQ, ConnectMQ e Mosquitto. Se um estiver fora do ar, o jogo tenta o próximo automaticamente.
 - Fontes Cinzel/Alegreya Sans vêm do Google Fonts; sem internet, o jogo cai para fontes reserva.
 
 Quem cria a sala é a autoridade da partida: valida as jogadas e envia a cada jogador só a sua visão — a mão do oponente nunca é enviada, só a quantidade de cartas.
